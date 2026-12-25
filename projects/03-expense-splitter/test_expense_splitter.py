@@ -1,0 +1,91 @@
+import contextlib
+import io
+import unittest
+
+import expense_splitter as es
+
+
+class ToCentsTest(unittest.TestCase):
+    def test_valid_amounts(self) -> None:
+        self.assertEqual(es.to_cents("12.5"), 1250)
+        self.assertEqual(es.to_cents("0"), 0)
+        self.assertEqual(es.to_cents("0.07"), 7)
+        self.assertEqual(es.to_cents("100"), 10000)
+
+    def test_invalid_amounts(self) -> None:
+        for text in ("abc", "", "-5", "1.234", "nan", "inf"):
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    es.to_cents(text)
+
+
+class SettleTest(unittest.TestCase):
+    def test_two_people_one_payer(self) -> None:
+        self.assertEqual(es.settle({"Asha": 1000, "Ravi": 0}), [("Ravi", "Asha", 500)])
+
+    def test_everyone_paid_the_same_means_no_payments(self) -> None:
+        self.assertEqual(es.settle({"A": 500, "B": 500, "C": 500}), [])
+
+    def test_a_single_person_owes_nothing(self) -> None:
+        self.assertEqual(es.settle({"Asha": 999}), [])
+
+    def test_payments_always_make_everyone_even(self) -> None:
+        paid = {"Asha": 12050, "Ravi": 3000, "Mira": 0, "Kabir": 777}
+        payments = es.settle(paid)
+        balance = dict(paid)
+        for debtor, creditor, cents in payments:
+            self.assertGreater(cents, 0)
+            balance[debtor] += cents
+            balance[creditor] -= cents
+        total = sum(paid.values())
+        base, extra = divmod(total, len(paid))
+        shares = sorted(base + (1 if i < extra else 0) for i in range(len(paid)))
+        self.assertEqual(sorted(balance.values()), shares)
+
+    def test_extra_cents_go_to_the_first_names_alphabetically(self) -> None:
+        # 100 cents between 3 people: shares are 34, 33, 33 for A, B, C.
+        self.assertEqual(es.settle({"A": 100, "B": 0, "C": 0}), [("B", "A", 33), ("C", "A", 33)])
+
+    def test_no_people_is_an_error(self) -> None:
+        with self.assertRaises(ValueError):
+            es.settle({})
+
+
+class ParseTest(unittest.TestCase):
+    def test_parses_name_and_amount(self) -> None:
+        self.assertEqual(es.parse(["Asha:12.50", "Ravi:3"]), {"Asha": 1250, "Ravi": 300})
+
+    def test_a_name_may_contain_a_colon(self) -> None:
+        self.assertEqual(es.parse(["a:b:5"]), {"a:b": 500})
+
+    def test_bad_arguments(self) -> None:
+        for arguments in (["Asha"], [":5"], ["Asha:5", "Asha:6"], ["Asha:x"]):
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(ValueError):
+                    es.parse(arguments)
+
+
+class MainTest(unittest.TestCase):
+    def run_main(self, *arguments: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = es.main(list(arguments))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_prints_who_pays_whom(self) -> None:
+        code, out, _ = self.run_main("Asha:1200.50", "Ravi:300", "Mira:0")
+        self.assertEqual(code, 0)
+        # 1500.50 split 3 ways is 500.16 with 2 extra cents, carried by Asha and Mira.
+        self.assertEqual(out.splitlines(), ["Mira pays Asha 500.17", "Ravi pays Asha 200.16"])
+
+    def test_even_group(self) -> None:
+        self.assertEqual(self.run_main("A:5", "B:5")[1].strip(), "Everyone is already even.")
+
+    def test_bad_input_exits_2(self) -> None:
+        code, out, err = self.run_main("Asha:x")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("is not an amount", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

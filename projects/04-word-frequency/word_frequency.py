@@ -1,0 +1,70 @@
+"""Count how often each word appears in a text.
+
+    python word_frequency.py notes.txt
+    python word_frequency.py notes.txt --top 5 --min-length 4
+    echo "the cat and the hat" | python word_frequency.py
+
+Words are compared in lower case. With no file name the text is read from standard input.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections import Counter
+from typing import Iterable
+
+# A word is a run of letters, optionally joined by apostrophes ("don't").
+WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)*")
+
+
+def count_words(text: str, min_length: int = 1) -> Counter:
+    """Count the words of `text`, ignoring case and words shorter than `min_length`."""
+    words = (word.lower() for word in WORD.findall(text))
+    return Counter(word for word in words if len(word) >= min_length)
+
+
+def top(counts: Counter, number: int) -> list[tuple[str, int]]:
+    """The `number` most common words. Ties are listed alphabetically."""
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:number]
+
+
+def format_table(rows: Iterable[tuple[str, int]]) -> str:
+    rows = list(rows)
+    if not rows:
+        return "No words found."
+    width = max(len(word) for word, _ in rows)
+    return "\n".join(f"{word:<{width}}  {count}" for word, count in rows)
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Count the words in a text.")
+    parser.add_argument("file", nargs="?", help="text file to read (default: standard input)")
+    parser.add_argument("--top", type=positive_int, default=10, help="how many words to show")
+    parser.add_argument("--min-length", type=positive_int, default=1,
+                        help="ignore words shorter than this")
+    args = parser.parse_args(argv)
+
+    if args.file:
+        try:
+            with open(args.file, encoding="utf-8") as handle:
+                text = handle.read()
+        except OSError as error:
+            print(f"error: cannot read {args.file}: {error.strerror}", file=sys.stderr)
+            return 2
+    else:
+        text = sys.stdin.read()
+    print(format_table(top(count_words(text, args.min_length), args.top)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

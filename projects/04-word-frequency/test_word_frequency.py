@@ -1,0 +1,87 @@
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import word_frequency as wf
+
+
+class CountWordsTest(unittest.TestCase):
+    def test_counts_ignoring_case_and_punctuation(self) -> None:
+        counts = wf.count_words("The cat. THE hat! the End?")
+        self.assertEqual(counts["the"], 3)
+        self.assertEqual(counts["cat"], 1)
+
+    def test_apostrophes_stay_inside_a_word(self) -> None:
+        self.assertEqual(wf.count_words("don't stop, it's fine"),
+                         {"don't": 1, "stop": 1, "it's": 1, "fine": 1})
+
+    def test_digits_and_underscores_are_not_words(self) -> None:
+        self.assertEqual(wf.count_words("42 _ 7_up"), {"up": 1})
+
+    def test_min_length_drops_short_words(self) -> None:
+        self.assertEqual(wf.count_words("a an the word", min_length=3), {"the": 1, "word": 1})
+
+    def test_accented_letters_are_kept(self) -> None:
+        self.assertEqual(wf.count_words("Café café NAÏVE"), {"café": 2, "naïve": 1})
+
+    def test_empty_text(self) -> None:
+        self.assertEqual(wf.count_words(""), {})
+
+
+class TopTest(unittest.TestCase):
+    def test_orders_by_count_then_alphabetically(self) -> None:
+        counts = wf.count_words("b b a a c")
+        self.assertEqual(wf.top(counts, 2), [("a", 2), ("b", 2)])
+
+    def test_asking_for_more_than_exists_returns_everything(self) -> None:
+        self.assertEqual(wf.top(wf.count_words("x y"), 10), [("x", 1), ("y", 1)])
+
+
+class FormatTest(unittest.TestCase):
+    def test_aligns_columns(self) -> None:
+        self.assertEqual(wf.format_table([("cat", 3), ("elephant", 1)]),
+                         "cat       3\nelephant  1")
+
+    def test_no_rows(self) -> None:
+        self.assertEqual(wf.format_table([]), "No words found.")
+
+
+class MainTest(unittest.TestCase):
+    def run_main(self, *argv: str, stdin: str = "") -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(wf.sys, "stdin", io.StringIO(stdin)):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = wf.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_reads_standard_input(self) -> None:
+        code, out, _ = self.run_main(stdin="the cat and the hat")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0], "the  2")
+
+    def test_reads_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "notes.txt"
+            path.write_text("one two two", encoding="utf-8")
+            code, out, _ = self.run_main(str(path), "--top", "1")
+        self.assertEqual((code, out.strip()), (0, "two  2"))
+
+    def test_missing_file_is_an_error(self) -> None:
+        code, out, err = self.run_main("no-such-file.txt")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("cannot read", err)
+
+    def test_non_positive_numbers_are_rejected(self) -> None:
+        for option in ("--top", "--min-length"):
+            with self.subTest(option=option):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        wf.main([option, "0"])
+                self.assertEqual(raised.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
