@@ -43,6 +43,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before you start. In short: comment on a
 wait until it is assigned to you, and run `python scripts/check.py` before you open a pull
 request.
 
+New to some of the terms used here? See the [glossary](docs/GLOSSARY.md).
+
 ## Check everything
 
 ```bash
